@@ -19,6 +19,7 @@ import { readFileSync, readdirSync, existsSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { payloadUrl, updaterManifest, updaterTargets } from "./updater-manifest.mjs";
+import { keychainHasIdentity, signedWithCertificate } from "./signing.mjs";
 
 const ENV_FILE = ".env.notarization";
 const DMG_DIR = "src-tauri/target/release/bundle/dmg";
@@ -149,10 +150,7 @@ function signingIdentity() {
     );
     process.exit(1);
   }
-  const found = spawnSync("security", ["find-identity", "-p", "codesigning"], {
-    encoding: "utf8",
-  });
-  if (!found.stdout?.includes(`"${identity}"`)) {
+  if (!keychainHasIdentity(identity)) {
     console.error(`No code-signing certificate named "${identity}" in the keychain.`);
     process.exit(1);
   }
@@ -164,11 +162,9 @@ function signingIdentity() {
  * build, which is what keeps Calendar access across updates.
  */
 function assertStableSignature(app) {
-  const result = spawnSync("codesign", ["-d", "-r-", app], { encoding: "utf8" });
-  const requirement = `${result.stdout ?? ""}${result.stderr ?? ""}`;
-  if (!/designated => .*certificate/.test(requirement)) {
+  if (!signedWithCertificate(app)) {
     console.error(
-      `${app} is not signed with a certificate:\n${requirement.trim()}\n` +
+      `${app} is not signed with a certificate (see codesign -d -r- ${app}).\n` +
         "Installed copies would lose Calendar access after this update.",
     );
     process.exit(1);

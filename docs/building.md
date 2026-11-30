@@ -23,14 +23,19 @@ which would otherwise ask for the signing key on every local build. This include
 app identity and Calendar usage descriptions needed for macOS permission prompts.
 Look for Glance in the menu bar.
 
-macOS ties Calendar and Reminders access to the app's code signature. The
-default ad-hoc signature changes with every build, so each rebuild asks again.
-Sign local builds with a stable identity instead, such as a self-signed
-code-signing certificate in your login keychain:
+macOS ties Calendar and Reminders access to the app's code signature, and
+keeps one grant per app identifier. An ad-hoc signature changes with every
+build, so each rebuild asks again, and running one can take access away from
+an installed Glance. So `pnpm app` signs with a stable identity: the
+`APPLE_SIGNING_IDENTITY` you set, or else the "Glance Development"
+certificate when your keychain has it. With neither, it builds ad hoc and
+says so. To use a certificate of your own:
 
 ```bash
-APPLE_SIGNING_IDENTITY="Glance Development" pnpm app
+APPLE_SIGNING_IDENTITY="Your Certificate" pnpm app
 ```
+
+`pnpm app --no-open` builds without opening the app.
 
 Launch the bundle (with `open` or from Finder), not the executable inside it:
 started from a terminal, macOS checks the terminal's permissions instead.
