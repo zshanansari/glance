@@ -108,33 +108,172 @@ pub(crate) struct UpdateMenu {
     pub(crate) separator: PredefinedMenuItem<tauri::Wry>,
 }
 
-/// Clears AppKit's pressed look on the status item when its popover closes.
-/// `keep_highlight_while_open` is what keeps it on until then.
+/// Lights the status item for as long as the calendar it opened is up, as a
+/// menu bar item stays lit while its menu is open.
+///
+/// On macOS 27.2 the system lights an item only while the mouse is held on it
+/// or its own menu is open; `highlight:` and an "on" state draw nothing. So
+/// the item draws the capsule itself once the press is let go, as a layer
+/// that lightens what is under it (darkens, on a light menu bar) as evenly as
+/// the system's does, as bright, and as tall. The system's own capsule
+/// reaches a point or so past the item on either side, where an item cannot
+/// draw, so this one is that much narrower.
+///
+/// The calendar opens on the press, while macOS still draws its pressed
+/// capsule; laid over it, this one would show as a second shade. So it waits
+/// for the button to come up.
 #[cfg(target_os = "macos")]
-pub(crate) fn hold_native_highlight(app: &AppHandle, id: &'static str, on: bool) {
-    use objc2_foundation::MainThreadMarker;
+pub(crate) fn show_open_look(app: &AppHandle, id: &'static str, on: bool) {
+    let generation = OPEN_LOOK.fetch_add(1, Ordering::SeqCst) + 1;
+    if !on {
+        set_open_look(app, id, false, generation);
+        return;
+    }
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        // A press that never comes up (a drag off the item) stops waiting
+        // after a few seconds rather than leaving the item unlit for good.
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        while left_button_down() && Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+        set_open_look(&handle, id, true, generation);
+    });
+}
 
+/// How much the drawn capsule lightens the bar: picked so it measures the
+/// same as the system's pressed capsule it takes over from on release.
+#[cfg(target_os = "macos")]
+const OPEN_LOOK_LIGHT: f64 = 0.105;
+
+/// Counts calls to `show_open_look`, so a capsule that waited for the mouse
+/// is not drawn after the calendar has already closed again.
+#[cfg(target_os = "macos")]
+static OPEN_LOOK: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(target_os = "macos")]
+fn left_button_down() -> bool {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventSourceButtonState(state: i32, button: u32) -> bool;
+    }
+    // kCGEventSourceStateCombinedSessionState, kCGMouseButtonLeft
+    unsafe { CGEventSourceButtonState(0, 0) }
+}
+
+#[cfg(target_os = "macos")]
+fn set_open_look(app: &AppHandle, id: &'static str, on: bool, generation: u64) {
+    use objc2::runtime::{AnyObject, Bool};
+    use objc2::{class, msg_send};
+    use objc2_app_kit::NSAppearanceCustomization;
+    use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
+
+    const NAME: &str = "glance.open-look";
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
+        if OPEN_LOOK.load(Ordering::SeqCst) != generation {
+            return;
+        }
         let Some(tray) = handle.tray_by_id(id) else {
             return;
         };
         let _ = tray.with_inner_tray_icon(move |inner| {
-            let Some(item) = inner.ns_status_item() else {
-                return;
-            };
             let Some(mtm) = MainThreadMarker::new() else {
                 return;
             };
-            if let Some(button) = item.button(mtm) {
-                button.highlight(on);
+            let Some(button) = inner.ns_status_item().and_then(|item| item.button(mtm)) else {
+                return;
+            };
+            button.setWantsLayer(true);
+            let name = NSString::from_str(NAME);
+            // SAFETY: plain Core Animation calls on the button's own layer,
+            // on the main thread; every object is checked for nil first.
+            unsafe {
+                let host: *mut AnyObject = msg_send![&*button, layer];
+                if host.is_null() {
+                    return;
+                }
+                let sublayers: *mut AnyObject = msg_send![host, sublayers];
+                let count: usize = if sublayers.is_null() {
+                    0
+                } else {
+                    msg_send![sublayers, count]
+                };
+                let mut existing: *mut AnyObject = std::ptr::null_mut();
+                for index in 0..count {
+                    let layer: *mut AnyObject = msg_send![sublayers, objectAtIndex: index];
+                    let layer_name: *mut AnyObject = msg_send![layer, name];
+                    if !layer_name.is_null() {
+                        let same: Bool = msg_send![layer_name, isEqualToString: &*name];
+                        if same.as_bool() {
+                            existing = layer;
+                        }
+                    }
+                }
+                if !on {
+                    if !existing.is_null() {
+                        let _: () = msg_send![existing, removeFromSuperlayer];
+                    }
+                    return;
+                }
+                if !existing.is_null() {
+                    return;
+                }
+                // Across the item's whole slot, which for a fixed-length item
+                // reaches past the button on both sides, and a point taller
+                // than the button above and below, as the system's capsule
+                // is; the item's window has the room.
+                let bounds = button.bounds();
+                let slot = button
+                    .window()
+                    .map(|window| window.frame().size.width)
+                    .unwrap_or(bounds.size.width);
+                let side = ((slot - bounds.size.width) / 2.0).max(0.0);
+                let frame = NSRect::new(
+                    NSPoint::new(bounds.origin.x - side, bounds.origin.y - 1.0),
+                    NSSize::new(bounds.size.width + 2.0 * side, bounds.size.height + 2.0),
+                );
+                button.setClipsToBounds(false);
+                let dark = button
+                    .effectiveAppearance()
+                    .name()
+                    .to_string()
+                    .contains("Dark");
+                // Adding light on a dark bar, taking it away on a light one.
+                let white: f64 = if dark {
+                    OPEN_LOOK_LIGHT
+                } else {
+                    1.0 - OPEN_LOOK_LIGHT
+                };
+                let filter = NSString::from_str(if dark { "plusL" } else { "plusD" });
+                let color: *mut AnyObject =
+                    msg_send![class!(NSColor), colorWithWhite: white, alpha: 1.0f64];
+                let cg: *mut std::ffi::c_void = msg_send![color, CGColor];
+                let layer: *mut AnyObject = msg_send![class!(CALayer), layer];
+                if layer.is_null() {
+                    return;
+                }
+                let _: () = msg_send![layer, setName: &*name];
+                let _: () = msg_send![layer, setFrame: frame];
+                let _: () = msg_send![layer, setBackgroundColor: cg];
+                let _: () = msg_send![layer, setCompositingFilter: &*filter];
+                let _: () = msg_send![layer, setCornerRadius: frame.size.height / 2.0];
+                // Apple's continuous curve, as the system's capsule has.
+                let curve = NSString::from_str("continuous");
+                let _: () = msg_send![layer, setCornerCurve: &*curve];
+                // Follows the button as its title grows or shrinks
+                // (kCALayerWidthSizable | kCALayerHeightSizable).
+                let _: () = msg_send![layer, setAutoresizingMask: 2u32 | 16u32];
+                // First, so it sits behind the icon and title, which keep
+                // their own brightness, as under the system's capsule.
+                let _: () = msg_send![host, insertSublayer: layer, atIndex: 0u32];
             }
         });
     });
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn hold_native_highlight(_app: &AppHandle, _id: &'static str, _on: bool) {}
+pub(crate) fn show_open_look(_app: &AppHandle, _id: &'static str, _on: bool) {}
 
 /// Lays the status item out for what it actually carries.
 ///
@@ -145,7 +284,7 @@ pub(crate) fn hold_native_highlight(_app: &AppHandle, _id: &'static str, _on: bo
 /// pair changed.
 #[cfg(target_os = "macos")]
 pub(crate) fn align_status_item_content(tray: &tauri::tray::TrayIcon) {
-    use objc2_app_kit::NSCellImagePosition;
+    use objc2_app_kit::{NSCellImagePosition, NSVariableStatusItemLength};
     use objc2_foundation::MainThreadMarker;
 
     let _ = tray.with_inner_tray_icon(|inner| {
@@ -167,8 +306,23 @@ pub(crate) fn align_status_item_content(tray: &tauri::tray::TrayIcon) {
             (false, _) => NSCellImagePosition::NoImage,
         };
         button.setImagePosition(position);
+        // An icon on its own gets the room the system's icons have, so the
+        // capsule an open calendar or menu lights is a pill like theirs,
+        // not a circle hugging the glyph. Text keeps its own width.
+        let length = match (position, button.image()) {
+            (NSCellImagePosition::ImageOnly, Some(image)) => image.size().width + ICON_ITEM_ROOM,
+            _ => NSVariableStatusItemLength,
+        };
+        item.setLength(length);
     });
 }
+
+/// Room added beside an icon shown on its own, in points. macOS gives a
+/// fixed-length item 16 more for its slot, so an 18-point glyph sits in a
+/// 40-point slot, as Wi-Fi and Control Center do on macOS 27, where it would
+/// get 34 left to size itself.
+#[cfg(target_os = "macos")]
+const ICON_ITEM_ROOM: f64 = 6.0;
 
 /// Names the status item for VoiceOver, which otherwise reads only its
 /// title, the short date, or nothing at all for a glyph-only style.
@@ -256,9 +410,16 @@ pub(crate) fn remember_status_item_menu(tray: &tauri::tray::TrayIcon, share: &Tr
 
 #[cfg(target_os = "macos")]
 pub(crate) fn present_status_item_menu(tray: &tauri::tray::TrayIcon, menu: &TrayMenu) {
+    use objc2_foundation::MainThreadMarker;
     let menu_ptr = menu.0;
     let _ = tray.with_inner_tray_icon(move |inner| {
         let Some(item) = inner.ns_status_item() else {
+            return;
+        };
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let Some(button) = item.button(mtm) else {
             return;
         };
         // SAFETY: the pointer came from `Retained::into_raw` in
@@ -266,8 +427,14 @@ pub(crate) fn present_status_item_menu(tray: &tauri::tray::TrayIcon, menu: &Tray
         // it is valid for the process lifetime; this closure runs on the
         // main thread, where AppKit expects the menu to be used.
         let menu = unsafe { &*(menu_ptr as *const objc2_app_kit::NSMenu) };
-        #[allow(deprecated)]
-        item.popUpStatusItemMenu(menu);
+        // Attached for this one click and opened the way macOS opens a status
+        // menu, so the item lights while it is open. It comes straight off
+        // again, so a left-click never finds it there.
+        item.setMenu(Some(menu));
+        // SAFETY: a nil sender, on the main thread, as tray-icon's own
+        // `show_menu` does.
+        unsafe { button.performClick(None) };
+        item.setMenu(None);
     });
 }
 
@@ -387,65 +554,6 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     remember_status_item_menu(&calendar, &status_menu);
     Ok(())
 }
-
-/// Keeps the status item pressed for as long as the popover it opened is up,
-/// as a status menu's item stays.
-///
-/// `tray-icon` lights the button on mouse-down and clears it first thing in
-/// `mouseUp:`. Lighting it again afterwards left a frame without it, a blink
-/// that the glass behind the popover picked up too. So the release that ends
-/// an opening click never reaches `tray-icon`: the press look simply stays,
-/// and closing the popover clears it.
-#[cfg(target_os = "macos")]
-pub(crate) fn keep_highlight_while_open(app: AppHandle) {
-    use block2::RcBlock;
-    use objc2_app_kit::{NSEvent, NSEventMask};
-    use objc2_foundation::MainThreadMarker;
-    use std::ptr::NonNull;
-
-    let block = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
-        let passthrough = event.as_ptr();
-        let number = unsafe { event.as_ref() }.windowNumber();
-        for (id, label) in [(TRAY_ID, CALENDAR_LABEL)] {
-            let open = app
-                .get_webview_window(label)
-                .and_then(|window| window.is_visible().ok())
-                .unwrap_or(false);
-            if !open {
-                continue;
-            }
-            let Some(tray) = app.tray_by_id(id) else {
-                continue;
-            };
-            let on_item = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let found = on_item.clone();
-            let _ = tray.with_inner_tray_icon(move |inner| {
-                let Some(mtm) = MainThreadMarker::new() else {
-                    return;
-                };
-                let window = inner
-                    .ns_status_item()
-                    .and_then(|item| item.button(mtm))
-                    .and_then(|button| button.window());
-                if window.is_some_and(|window| window.windowNumber() == number) {
-                    found.store(true, Ordering::SeqCst);
-                }
-            });
-            if on_item.load(Ordering::SeqCst) {
-                return std::ptr::null_mut();
-            }
-        }
-        passthrough
-    });
-    let monitor = unsafe {
-        NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::LeftMouseUp, &block)
-    };
-    // The watch lasts as long as the app; nothing ever removes it.
-    std::mem::forget(monitor);
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn keep_highlight_while_open(_app: AppHandle) {}
 
 /// Longest title the menu bar item takes. The month builds it from the date,
 /// a countdown and a cut-short event name, well under this; the cap only

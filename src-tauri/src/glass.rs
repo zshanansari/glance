@@ -121,11 +121,13 @@ pub fn use_unified_toolbar(window: &tauri::WebviewWindow) {
 }
 
 /// Puts the close, minimise and zoom buttons where System Settings has them:
-/// 18pt in from the window's left and top edges, 23pt apart, which lands them
-/// inside the floating sidebar's corner. AppKit lays them out for the
-/// toolbar's height instead, so this runs after the window is shown.
+/// 19pt in from the window's left and top edges, 23pt apart, which lands them
+/// inside the floating sidebar's corner (measured against System Settings on
+/// macOS 27.2, whose buttons are centred 26pt in). AppKit lays them out for
+/// the toolbar's height instead, so this runs after the window is shown and
+/// after every resize.
 pub fn place_window_buttons(window: &tauri::WebviewWindow) {
-    const INSET: f64 = 18.0;
+    const INSET: f64 = 19.0;
     const PITCH: f64 = 23.0;
     let Some(ns_window) = window_object(window) else {
         return;
@@ -152,6 +154,22 @@ pub fn place_window_buttons(window: &tauri::WebviewWindow) {
             let origin = objc2_foundation::NSPoint::new(INSET + PITCH * index as f64, y);
             let _: () = msg_send![button, setFrameOrigin: origin];
         }
+    }
+}
+
+/// Keeps a window out of full screen, so its green button zooms it instead,
+/// as System Settings' does: taller, never wider.
+pub fn zoom_instead_of_full_screen(window: &tauri::WebviewWindow) {
+    // NSWindowCollectionBehaviorFullScreenPrimary and ...FullScreenNone.
+    const FULL_SCREEN_PRIMARY: usize = 1 << 7;
+    const FULL_SCREEN_NONE: usize = 1 << 9;
+    let Some(ns_window) = window_object(window) else {
+        return;
+    };
+    unsafe {
+        let behavior: usize = msg_send![ns_window, collectionBehavior];
+        let behavior = (behavior & !FULL_SCREEN_PRIMARY) | FULL_SCREEN_NONE;
+        let _: () = msg_send![ns_window, setCollectionBehavior: behavior];
     }
 }
 

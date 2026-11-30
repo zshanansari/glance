@@ -59,6 +59,8 @@ const CALENDAR_HEIGHT: f64 = 240.0;
 /// which is what keeps the grouped lists readable.
 const SETTINGS_WIDTH: f64 = 780.0;
 const SETTINGS_HEIGHT: f64 = 640.0;
+const SETTINGS_MIN_HEIGHT: f64 = 520.0;
+const SETTINGS_MAX_HEIGHT: f64 = 1600.0;
 
 struct AppState {
     settings: Mutex<SettingsStore>,
@@ -835,7 +837,6 @@ pub fn run() {
                 });
             }
             watch_outside_clicks(app.handle().clone());
-            keep_highlight_while_open(app.handle().clone());
             updates::spawn_checks(app.handle().clone());
             Ok(())
         })

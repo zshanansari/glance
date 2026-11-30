@@ -50,7 +50,7 @@ pub(crate) fn cancel_fade(app: &AppHandle, label: &'static str) {
 }
 
 pub(crate) fn close_calendar(app: &AppHandle) {
-    hold_native_highlight(app, TRAY_ID, false);
+    show_open_look(app, TRAY_ID, false);
     fade_out_and_hide(app, CALENDAR_LABEL);
     let _ = app.emit("calendar-hidden", ());
     if let Ok(mut closed) = app.state::<AppState>().calendar_closed_at.lock() {
@@ -99,6 +99,7 @@ pub(crate) fn show_calendar(app: &AppHandle, tray_rect: tauri::Rect) {
         // Showing can let AppKit park the window on the previous screen.
         position_calendar(app, tray_rect);
     }
+    show_open_look(app, TRAY_ID, true);
     let _ = app.emit("calendar-shown", ());
 }
 
@@ -244,7 +245,12 @@ pub(crate) fn build_settings_window(app: &AppHandle) -> tauri::Result<()> {
         WebviewWindowBuilder::new(app, SETTINGS_LABEL, WebviewUrl::App("settings.html".into()))
             .title("Glance Settings")
             .inner_size(SETTINGS_WIDTH, SETTINGS_HEIGHT)
-            .resizable(false)
+            // Taller or shorter but never wider, as System Settings is; a
+            // window that can resize also keeps its green zoom button live
+            // rather than greyed out.
+            .resizable(true)
+            .min_inner_size(SETTINGS_WIDTH, SETTINGS_MIN_HEIGHT)
+            .max_inner_size(SETTINGS_WIDTH, SETTINGS_MAX_HEIGHT)
             .skip_taskbar(false)
             .visible(false)
             .center()
@@ -255,13 +261,18 @@ pub(crate) fn build_settings_window(app: &AppHandle) -> tauri::Result<()> {
             .build()?;
     glass::use_unified_toolbar(&window);
     glass::place_window_buttons(&window);
+    glass::zoom_instead_of_full_screen(&window);
 
     let handle = app.clone();
-    window.on_window_event(move |event| {
-        if let WindowEvent::CloseRequested { api, .. } = event {
+    let placed = window.clone();
+    window.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
             dismiss_settings(&handle);
         }
+        // AppKit lays the window buttons out again on every resize.
+        WindowEvent::Resized(_) => glass::place_window_buttons(&placed),
+        _ => {}
     });
     Ok(())
 }
