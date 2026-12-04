@@ -62,6 +62,63 @@ describe("parseQuickEvent", () => {
     });
   });
 
+  it("keeps meal names that macOS includes in the detected date", () => {
+    for (const meal of ["Lunch", "Dinner", "Breakfast"]) {
+      const event = parse(`${meal} tomorrow 3pm`, `${meal} tomorrow 3pm`, local(9, 15));
+      expect(event.title).toBe(meal);
+      expect(event.startAt).toBe(local(9, 15));
+    }
+
+    const teamLunch = parse("Team lunch tomorrow 3pm", "Team lunch tomorrow 3pm", local(9, 15));
+    expect(teamLunch.title).toBe("Team lunch");
+
+    const review = parse("Client review tomorrow 3pm", "Client review tomorrow 3pm", local(9, 15));
+    expect(review.title).toBe("Client review");
+  });
+
+  it("discards detected date phrases without a day or time marker", () => {
+    expect(parse("Call in 2 hours", "in 2 hours", local(8, 11)).title).toBe("Call");
+    expect(parse("in 2 hours", "in 2 hours", local(8, 11)).title).toBe("New Event");
+  });
+
+  it.each([
+    ["Lunch 12pm", "Lunch"],
+    ["Lunch 12:30pm", "Lunch"],
+    ["Review next Monday", "Review"],
+    ["Holiday 24 December", "Holiday"],
+    ["Trip 10-12 Dec", "Trip"],
+    ["Marketing review tomorrow 3pm", "Marketing review"],
+    ["Room 2 tomorrow 3pm", "Room 2"],
+  ])("recovers the title from an absorbed date range: %s", (input, title) => {
+    expect(parse(input, input, local(9, 15)).title).toBe(title);
+  });
+
+  it("keeps meal-title recovery separate from duration and location parsing", () => {
+    const event = parse(
+      "Lunch tomorrow 3pm for 30m at Office",
+      "Lunch tomorrow 3pm",
+      local(9, 15),
+    );
+    expect(event).toMatchObject({
+      title: "Lunch",
+      startAt: local(9, 15),
+      endAt: local(9, 15, 30),
+      location: "Office",
+    });
+
+    const teamLunch = parse(
+      "Team lunch tomorrow 3pm for 30m at Office",
+      "lunch tomorrow 3pm",
+      local(9, 15),
+    );
+    expect(teamLunch).toMatchObject({
+      title: "Team lunch",
+      startAt: local(9, 15),
+      endAt: local(9, 15, 30),
+      location: "Office",
+    });
+  });
+
   it("keeps a lowercase word after “at” in the title", () => {
     const event = parse("Look at designs tomorrow 10am", "tomorrow 10am", local(9, 10));
     expect(event.title).toBe("Look at designs");

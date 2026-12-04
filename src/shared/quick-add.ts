@@ -38,9 +38,10 @@ const MEET_ALONE = /^meet$/i;
 const LENGTH =
   /\bfor\s+(?:(an?|half an?|\d+(?:\.\d+)?)\s*(hours?|hrs?|h|minutes?|mins?|m))\b|\bfor\s+half\s+an\s+hour\b/i;
 const HAS_TIME =
-  /\d\s*(?:am|pm|a\.m\.|p\.m\.)|\d:\d\d|\bnoon\b|\bmidnight\b|\btonight\b|\bmorning\b|\bafternoon\b|\bevening\b|\bo'?clock\b/i;
+  /\d+\s*(?:am|pm|a\.m\.|p\.m\.)|\d+:\d\d|\bnoon\b|\bmidnight\b|\btonight\b|\bmorning\b|\bafternoon\b|\bevening\b|\bo'?clock\b/i;
 const HAS_DAY =
-  /\b(?:today|tonight|tomorrow|tmrw|mon|tue|wed|thu|fri|sat|sun|week|month|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\d{1,2}[/.-]\d{1,2}|\b\d{1,2}(?:st|nd|rd|th)\b/i;
+  /\b(?:(?:next|this|coming|upcoming)\s+)?(?:(?:today|tonight|tomorrow|tmrw|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:s|nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|weeks?|weekends?|months?)|(?:\d{1,2}(?:\s*[-–]\s*\d{1,2})?\s+)?(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?))\b|\d{1,2}[/.-]\d{1,2}|\b\d{1,2}(?:st|nd|rd|th)\b/i;
+const DATE_START = new RegExp(`${HAS_DAY.source}|${HAS_TIME.source}`, "i");
 const DANGLING = /^(?:on|at|for|with|and|from|by|to|in|,|-|–|·)\s+|\s+(?:on|at|for|with|and|from|by|to|in|,|-|–|·)$/i;
 
 function cut(text: string, start: number, length: number): string {
@@ -87,7 +88,10 @@ export function parseQuickEvent(
   const found = dates[0];
   if (!found) return null;
   const matched = input.slice(found.start, found.start + found.length);
-  let rest = cut(input, found.start, found.length);
+  // NSDataDetector can absorb the end of a title into its date range. Keep
+  // everything before the first date/time marker, or none if there is no marker.
+  const dateStart = DATE_START.exec(matched)?.index ?? 0;
+  let rest = cut(input, found.start + dateStart, found.length - dateStart);
 
   const guests = [...new Set(rest.match(EMAIL) ?? [])].slice(0, 20);
   rest = rest.replace(EMAIL, " ");
