@@ -18,6 +18,7 @@
     "allow-open-settings",
     "allow-beep",
     "allow-join-meeting",
+    "allow-copy-meeting-link",
     "allow-set-join-menu",
     "allow-complete-reminder",
     "allow-undo-completed-reminder",

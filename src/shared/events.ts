@@ -1,5 +1,6 @@
 import { ICON_LEAD_ALWAYS, ICON_LEAD_AT_START, type AppSettings } from "./settings";
 import { dateFormat } from "./region";
+import { meetingBrand } from "./meetings";
 
 /** How the user answered the invitation; "confirmed" means no invitation. */
 export type EventResponse =
@@ -27,6 +28,30 @@ export type UpcomingEvent = {
   /** Whether anyone else was invited. Reminders and solo blocks are false. */
   hasParticipants: boolean;
 };
+
+/** The optional details shown in the event panel. Meeting links belong to
+ * its actions, not its text: the calendar's location may itself hold a join
+ * URL (including a redirect or a meeting passcode).
+ */
+export function eventDetailRows(
+  event: Pick<UpcomingEvent, "location" | "calendar" | "joinUrl">,
+): [string, string][] {
+  const rows: [string, string][] = [];
+  const location = event.location?.trim();
+  const calendar = event.calendar?.trim();
+  const linkedLocation = location && event.joinUrl && (
+    location.includes(event.joinUrl) ||
+    location.includes(encodeURIComponent(event.joinUrl)) ||
+    location.match(/(?:https?|zoommtg):\/\/[^\s"'<>]+/gi)?.some(
+      (url) => meetingBrand(url).brand !== "generic",
+    )
+  );
+  if (location && !linkedLocation) {
+    rows.push(["Location", location]);
+  }
+  if (calendar) rows.push(["Calendar", calendar]);
+  return rows;
+}
 
 /**
  * One order for events everywhere: by start, then end, then name. Meetings at

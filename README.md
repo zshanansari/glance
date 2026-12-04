@@ -30,9 +30,10 @@ Apple Silicon Macs on macOS 13 or newer. Intel Macs can build it from source.
 ## Features
 
 - **This month, next to the clock.** Click the date for the month, with a dot
-  under every day that has events. Pick a day to see its events, open one in
-  Calendar, or join a meeting from it. Tick a reminder's circle to mark it
-  done in Reminders, with Undo right after. Today's finished meetings fold into
+  under every day that has events. Pick a day to see its events, then select
+  an event to view its details, open it in Calendar, join a meeting, or copy
+  its meeting link. Tick a reminder's circle to mark it done in Reminders,
+  with Undo right after. Today's finished meetings fold into
   an “N earlier” line, and declined ones are struck through. Optionally, the
   list runs on into the coming days.
 - **Add an event in your own words.** Press **⌘N** or the + in the footer and

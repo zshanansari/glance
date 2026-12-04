@@ -8,6 +8,7 @@ import {
   eventQualifiesForIcon,
   eventStatus,
   eventTimeRange,
+  eventDetailRows,
   trayEventText,
   trayTitle,
   trayIconEvent,
@@ -84,6 +85,32 @@ describe("event status", () => {
 describe("event time range", () => {
   it("formats a compact local time range", () => {
     expect(eventTimeRange(event, "en-US")).toMatch(/\d+:\d{2}.*\d+:\d{2}/);
+  });
+});
+
+describe("event detail rows", () => {
+  it("shows only non-empty location and calendar values", () => {
+    expect(eventDetailRows({ ...event, location: " Room 4 ", calendar: " Work " })).toEqual([
+      ["Location", "Room 4"],
+      ["Calendar", "Work"],
+    ]);
+    expect(eventDetailRows({ ...event, location: "  ", calendar: null })).toEqual([]);
+    expect(eventDetailRows({ ...event, location: null, calendar: "  " })).toEqual([]);
+  });
+
+  it("does not show meeting URLs, even when supplied as the location", () => {
+    const joinUrl = "https://zoom.us/j/123?pwd=example";
+    for (const location of [null, joinUrl, `Join: ${joinUrl}`, "zoommtg://zoom.us/join?pwd=example", `https://www.google.com/url?q=${encodeURIComponent(joinUrl)}`]) {
+      expect(eventDetailRows({ ...event, location, joinUrl })).toEqual([["Calendar", "Work"]]);
+    }
+    expect(eventDetailRows({ ...event, joinUrl, location: "Room 4" })).toEqual([
+      ["Location", "Room 4"],
+      ["Calendar", "Work"],
+    ]);
+    expect(eventDetailRows({ ...event, joinUrl, location: "https://maps.example/room" })).toEqual([
+      ["Location", "https://maps.example/room"],
+      ["Calendar", "Work"],
+    ]);
   });
 });
 

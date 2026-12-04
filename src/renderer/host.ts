@@ -29,6 +29,7 @@ export type DesktopApi = {
   requestRemindersAccess: () => Promise<boolean>;
   getRemindersAccess: () => Promise<boolean>;
   joinMeeting: (url: string) => Promise<void>;
+  copyMeetingLink: (url: string) => Promise<void>;
   /** Names the meeting in the right-click menu's Join item; null takes it off. */
   setJoinMenu: (label: string | null) => Promise<void>;
   completeReminder: (id: string) => Promise<void>;
@@ -127,6 +128,7 @@ export const api: DesktopApi = {
   requestRemindersAccess: () => invoke<boolean>("request_reminders_access"),
   getRemindersAccess: () => invoke<boolean>("get_reminders_access"),
   joinMeeting: (url) => invoke<void>("join_meeting", { url }),
+  copyMeetingLink: (url) => invoke<void>("copy_meeting_link", { url }),
   setJoinMenu: (label) => invoke<void>("set_join_menu", { label }),
   completeReminder: (id) => invoke<void>("complete_reminder", { id }),
   undoCompletedReminder: (id) => invoke<void>("undo_completed_reminder", { id }),

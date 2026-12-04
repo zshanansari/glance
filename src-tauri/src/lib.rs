@@ -587,6 +587,38 @@ fn join_meeting(url: String) -> Result<(), String> {
     events::open_meeting(&url)
 }
 
+/// Copies a joinable meeting URL through the system pasteboard, independent
+/// of WKWebView's secure-context clipboard restrictions.
+#[tauri::command]
+async fn copy_meeting_link(app: AppHandle, url: String) -> Result<(), String> {
+    if !events::is_meeting_url(&url) {
+        return Err("Not a meeting link".into());
+    }
+    on_main_async(app, move || {
+        #[cfg(target_os = "macos")]
+        {
+            use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+            use objc2_foundation::NSString;
+
+            let pasteboard = NSPasteboard::generalPasteboard();
+            pasteboard.clearContents();
+            if pasteboard
+                .setString_forType(&NSString::from_str(&url), unsafe { NSPasteboardTypeString })
+            {
+                Ok(())
+            } else {
+                Err("Couldn't copy the meeting link".into())
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = url;
+            Err("Copying meeting links is only supported on macOS".into())
+        }
+    })
+    .await?
+}
+
 /// The dates macOS reads in quick add's text.
 #[tauri::command]
 fn detect_dates(text: String) -> Vec<quick_add::DetectedDate> {
@@ -872,6 +904,7 @@ pub fn run() {
             request_reminders_access,
             get_reminders_access,
             join_meeting,
+            copy_meeting_link,
             set_join_menu,
             complete_reminder,
             undo_completed_reminder,
@@ -1129,6 +1162,18 @@ mod tests {
                 assert!(grants(&settings, command));
                 assert!(!grants(&popover, command), "a popover is granted {command}");
             }
+        }
+    }
+
+    #[test]
+    fn only_calendar_can_copy_meeting_links() {
+        let calendar = capability(include_str!("../capabilities/calendar.json"));
+        assert!(grants(&calendar, "allow-copy-meeting-link"));
+        for other in [
+            include_str!("../capabilities/settings.json"),
+            include_str!("../capabilities/reminder.json"),
+        ] {
+            assert!(!grants(&capability(other), "allow-copy-meeting-link"));
         }
     }
 

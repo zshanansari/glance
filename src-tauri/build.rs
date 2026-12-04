@@ -33,6 +33,7 @@ const COMMANDS: &[&str] = &[
     "request_reminders_access",
     "get_reminders_access",
     "join_meeting",
+    "copy_meeting_link",
     "set_join_menu",
     "complete_reminder",
     "undo_completed_reminder",

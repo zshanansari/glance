@@ -51,6 +51,13 @@ it("names the menu's Join item, or takes it off with null", async () => {
   expect(invoke).toHaveBeenCalledWith("set_join_menu", { label: null });
 });
 
+it("copies the full meeting URL using the native pasteboard command", async () => {
+  const url = "https://zoom.us/j/123?pwd=example";
+  invoke.mockResolvedValue(undefined);
+  await expect(api.copyMeetingLink(url)).resolves.toBeUndefined();
+  expect(invoke).toHaveBeenCalledWith("copy_meeting_link", { url });
+});
+
 it("ticks a reminder off and back on by its id", async () => {
   invoke.mockResolvedValue(undefined);
   await api.completeReminder("reminder:ABC");
@@ -65,8 +72,10 @@ it("lets the calendar window call the commands it was given", async () => {
   const { readFileSync } = await import("node:fs");
   const capability = JSON.parse(readFileSync("src-tauri/capabilities/calendar.json", "utf8"));
   const commands = readFileSync("src-tauri/build.rs", "utf8");
-  for (const command of ["set_join_menu", "complete_reminder", "undo_completed_reminder"]) {
+  const host = readFileSync("src-tauri/src/lib.rs", "utf8");
+  for (const command of ["set_join_menu", "complete_reminder", "undo_completed_reminder", "copy_meeting_link"]) {
     expect(commands).toContain(`"${command}"`);
     expect(capability.permissions).toContain(`allow-${command.replace(/_/g, "-")}`);
+    expect(host.split("tauri::generate_handler![")[1]).toContain(`${command},`);
   }
 });
